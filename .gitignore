@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+data/qa_data.json
+data/embeddings/
+data/short_forms.json
+checkpoints/
+results/
+experiments/
+.pytest_cache/
+*.egg-info/
+.env
