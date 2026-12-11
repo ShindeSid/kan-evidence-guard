@@ -284,8 +284,3 @@ formula, giving a detector of about 12 constants (309 bytes) that needs no neura
 about the same as a spline GAM, so the gain comes from the additive smooth structure. It is a modest advantage: the full FFN and KAN are still the most accurate models, and the NLI step, not the head, dominates scoring time.
 
     KMP_DUPLICATE_LIB_OK=TRUE python kan_advantage.py --repeats 20 --seeds 5      # about 10 minutes on a CPU
-
-## Research paper
-
-The IEEE-style paper on this project, the slides and the reference PDFs are not part of this repository. Every number in the paper
-comes from the `results/kan_poc/*.json` files, which the scripts in `poc/` regenerate (see the commands above).
