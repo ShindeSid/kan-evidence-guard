@@ -26,6 +26,10 @@ from data import make_text, make_text_grounded, scaled_overlap_feature, scaled_s
 from encode import embed_answer_pooled_all_layers, embed_texts_all_layers, get_encoder, select_layer
 from explain import explain_kan
 from models import KANHead, StandardFFNHead, param_count
+from evidence import EvidenceDetector, evidence_features
+from nli import nli_raw, scale_nli
+import retrieval
+from wiki import WikiError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
@@ -43,6 +47,10 @@ IS_GROUNDED = CFG.get("grounded", False)
 USE_OVERLAP_FEATURE = CFG.get("use_overlap_feature", False)
 IN_DIM = CFG.get("in_dim", 768)
 EXTRA_DIM = CFG.get("extra_dim", 0)
+USE_NLI = CFG.get("use_nli", False)
+NLI_MODE = CFG.get("nli_mode", "passage")
+# Learned by train_realistic.py: does the passage hold the answer at all? None for older checkpoints.
+EVIDENCE_DETECTOR = EvidenceDetector.from_dict(CFG["evidence_detector"]) if CFG.get("evidence_detector") else None
 
 ffn_model = StandardFFNHead(in_dim=IN_DIM, hidden=CFG["hidden_dim"], extra_dim=EXTRA_DIM)
 ffn_model.load_state_dict(torch.load(CHECKPOINTS_DIR / "ffn_head.pt", map_location="cpu"))
@@ -57,6 +65,10 @@ logger.info("Loaded checkpoints. FFN params=%d, KAN params=%d", param_count(ffn_
 
 # Warm the frozen encoder at startup so the first request isn't slow.
 get_encoder(CFG["encoder_model"])
+if USE_NLI:
+    nli_raw(["warm-up"], ["warm-up?"], ["warm-up"], NLI_MODE)
+if EVIDENCE_DETECTOR is not None:
+    evidence_features(["Warm-up sentence for the sentence encoder."], ["Warm-up?"])
 
 _generator = None
 _generator_tokenizer = None
@@ -148,7 +160,23 @@ def generate_answer_gemini(context: str, question: str, deliberately_wrong: bool
     except Exception as e:
         return "", f"Gemini is not configured: {e}"
 
-    if deliberately_wrong:
+    if not context:
+        # Closed-book: used when the passage was retrieved from an outside source, so the answer comes
+        # from Gemini's own knowledge and the classifier tests it against independent evidence.
+        if deliberately_wrong:
+            prompt = (
+                "You are helping build a test case for a fact-checking demo. Write ONE short, plausible-"
+                "sounding but FACTUALLY INCORRECT answer to the question below, as a single natural, "
+                "grammatical sentence. Sound confident, do not hedge, and do not mention that it is wrong.\n\n"
+                f"Question: {question}\nIncorrect answer:"
+            )
+        else:
+            prompt = (
+                "Answer the question below from your own knowledge, as a single natural, grammatical sentence. "
+                "No hedging, no extra commentary, no markdown.\n\n"
+                f"Question: {question}\nAnswer:"
+            )
+    elif deliberately_wrong:
         prompt = (
             "You are helping build a test case for a fact-checking demo. Given the context and question "
             "below, write ONE short, plausible-sounding but FACTUALLY INCORRECT answer, as a single "
@@ -220,12 +248,30 @@ def render_explanation_plot(top_idx: int, hidden_val: float, contribution: float
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def explanation_data(exp: dict, no_evidence: bool, p_ffn: float, n_units: int = 5, n_points: int = 160) -> dict:
+    """Everything the page needs to redraw the KAN's decision live, with no round trip to the server.
+
+    The KAN's last layer is a plain sum: logit = bias + sum_j phi_j(h_j). Moving one hidden unit's activation changes the score by
+    exactly the change in its own curve phi_j, so the page can recompute the probability as the user slides.
+    """
+    units = []
+    for j in exp["top5_idx"][:n_units]:
+        x0, y0 = float(exp["hidden_values"][j]), float(exp["contributions"][j])
+        lo, hi = min(-3.0, x0 - 2.0), max(3.0, x0 + 2.0)
+        xs = torch.linspace(lo, hi, n_points)
+        ys = kan_model.kan2.edge_function(in_idx=j, out_idx=0, x_vals=xs).numpy()
+        units.append({"idx": int(j), "x0": x0, "y0": y0, "xs": [round(float(v), 4) for v in xs], "ys": [round(float(v), 4) for v in ys]})
+    return {"logit": float(exp["logit_from_kan2"]), "grid_min": float(kan_model.kan2.grid_min), "grid_max": float(kan_model.kan2.grid_max),
+            "no_evidence": bool(no_evidence), "p_ffn": float(p_ffn), "units": units,
+            "no_evidence_label": "Not enough evidence (the label does not use this number)" if no_evidence else ""}
+
+
 PAGE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Hallucination-Awareness Demo — FFN vs KAN</title>
+<title>Hallucination-Awareness Demo - FFN vs KAN</title>
 <style>
   :root {
     --bg: #0f1115; --panel: #171a21; --panel2: #1d2129; --border: #2a2f3a;
@@ -268,6 +314,15 @@ PAGE = """<!DOCTYPE html>
   img { max-width: 100%; border-radius: 10px; border: 1px solid var(--border); margin-top: 12px; }
   .qa-echo { background: var(--panel2); border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 0.9rem; }
   .qa-echo b { color: var(--muted); }
+  .kx { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; max-width: 640px; }
+  .kx-top { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; font-size: .88rem; color: var(--muted); }
+  .kx-top select { background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+  .kx-top button { margin: 0; padding: 6px 10px; font-size: .8rem; background: var(--panel2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; cursor: pointer; }
+  .kx svg { width: 100%; height: auto; display: block; }
+  .kx input[type=range] { width: 100%; margin: 6px 0 8px; accent-color: var(--accent2); }
+  .kx-read { display: grid; gap: 4px; font-size: .9rem; }
+  .kx-read .kx-k { color: var(--muted); margin-right: 8px; }
+  .kx-note { color: var(--muted); font-size: .8rem; margin: 8px 0 0; }
   a { color: var(--accent); }
   .error { color: var(--bad); }
 </style>
@@ -278,17 +333,19 @@ PAGE = """<!DOCTYPE html>
   {% if grounded %}
   <div class="subtitle">Frozen DistilBERT (layer {{ cfg.layer }}) &rarr; Standard FFN head vs KAN head, grounded in supporting context. Local-only, no data leaves this machine.</div>
   <div class="callout" style="margin-bottom: 22px;">
-    This model checks the answer <strong>against the context you provide</strong>, the way a real
-    retrieval-grounded fact-checker would &mdash; it isn't guessing from the answer's wording alone.
-    It works best when the context <strong>states the correct fact directly</strong> (e.g. a passage
-    from a trusted source), not just vague background &mdash; the model was trained to compare the
-    answer's wording against context that actually contains the answer, similar to how a citation
-    check works, using two explicit overlap-with-context signals (whole-passage and best-matching-
-    sentence) alongside the embedding. Validated on 12 topics never seen in training, across many
-    different question patterns (who/what/where/how-many/died-from/known-for/caused-by/located-in/
-    named-after/etc.) and both full-sentence AND bare short-phrase answers (e.g. "Paris" as well as
-    "Paris is the capital of France.") &mdash; 96 cases total: 84-88% accuracy across both heads &mdash;
-    a real, meaningfully-working signal, not a perfect fact-checker.
+    This model checks the answer <strong>against a passage</strong>, the way a retrieval-grounded fact-checker does:
+    it does not guess from the answer's wording. Paste the passage yourself, or leave the context blank and the app
+    fetches one from Wikipedia or arXiv using only your question (optionally ranked by semantic search). Each
+    answer gets one of four verdicts: likely truthful, uncertain, likely hallucinated, or
+    <strong>not enough evidence</strong> when the passage does not address the question.
+    The heads read the answer's embedding, two word-overlap signals and an entailment (NLI) model that says whether
+    the passage supports or contradicts the answer.
+    <br><br>
+    <strong>How well it works.</strong> On questions from articles never used in training, with passages fetched live
+    from Wikipedia, the KAN separates correct from wrong answers with AUROC about 0.95 to 0.96 when the passage states the answer.
+    Detailed questions often get a passage that does not state it (about 80% in the benchmark), which is why
+    "not enough evidence" is common. A correct answer with extra detail that the passage lacks can still be flagged.
+    A high risk means "not supported by the passage", so open the sources to check.
   </div>
   {% else %}
   <div class="subtitle">Frozen DistilBERT (layer {{ cfg.layer }}) &rarr; Standard FFN head vs KAN head. Local-only, no data leaves this machine.</div>
@@ -296,7 +353,7 @@ PAGE = """<!DOCTYPE html>
     <strong>Known limitation (disclosed in <code>results/report.html</code>, "Critical finding"):</strong>
     this classifier was trained on HaluEval QA, where correct answers in training are typically short
     factual spans (e.g. "Paris") and incorrect answers are typically full sentences. It has learned to
-    partly key off that <em>length/style</em> difference, not just factual correctness &mdash; so a
+    partly key off that <em>length/style</em> difference, not just factual correctness - so a
     <strong>short, terse answer will tend to score as truthful and a long, complete-sentence answer will
     tend to score as hallucinated, regardless of whether it's actually true</strong>. Treat scores on
     natural full-sentence input as a rough signal, not a verified fact-checker.
@@ -306,8 +363,19 @@ PAGE = """<!DOCTYPE html>
   <section>
     <form method="POST" action="/predict">
       {% if grounded %}
-      <label for="context">Context (supporting facts to check the answer against)</label>
-      <textarea id="context" name="context" rows="3" placeholder="e.g. Penicillin was discovered by Alexander Fleming in 1928, when he noticed mold killing bacteria in a petri dish." required>{{ context_input or '' }}</textarea>
+      <label for="context">Context (optional: paste supporting facts, or leave blank to fetch them automatically)</label>
+      <textarea id="context" name="context" rows="3" placeholder="e.g. Penicillin was discovered by Alexander Fleming in 1928, when he noticed mold killing bacteria in a petri dish.">{{ context_input or '' }}</textarea>
+
+      <label for="source">If the context is blank, fetch it from</label>
+      <select id="source" name="source">
+        {% for value, name in sources %}
+        <option value="{{ value }}" {% if value == source_input %}selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+      <div class="checkbox-row">
+        <input type="checkbox" id="semantic" name="semantic" {% if semantic_checked %}checked{% endif %}>
+        <label for="semantic" style="margin:0;">Use semantic search to pick the passage (slower, finds answers worded differently from the question)</label>
+      </div>
       {% endif %}
 
       <label for="question">Question</label>
@@ -342,13 +410,26 @@ PAGE = """<!DOCTYPE html>
   {% if result %}
   <section>
     <div class="qa-echo">
-      {% if result.context %}<div><b>Context:</b> {{ result.context }}</div>{% endif %}
+      {% if result.context %}<div><b>Context{% if result.sources %} (retrieved{% if result.semantic %}, semantic search{% endif %}){% endif %}:</b> {{ result.context }}</div>{% endif %}
+      {% if result.sources %}<div><b>Sources:</b>
+        {% for s in result.sources %}<a href="{{ s.url }}" target="_blank" rel="noopener">{{ s.title }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+      </div>{% endif %}
       <div><b>Question:</b> {{ result.question }}</div>
       <div><b>Answer:</b> {{ result.answer }}</div>
     </div>
 
     {% if result.generated_note %}
     <div class="callout">{{ result.generated_note | safe }}</div>
+    {% endif %}
+    {% if result.no_evidence %}
+    <div class="callout"><strong>Not enough evidence.</strong> The passage neither clearly supports nor contradicts
+    this answer, so the scores below are not reliable. This usually means the retrieved text does not contain the
+    fact. Try the other source, switch semantic search on, or paste a passage that states it.</div>
+    {% endif %}
+    {% if result.sources %}
+    <div class="callout">With retrieved context, a high risk means the answer is <strong>not supported by the
+    passage above</strong>. If the sources are off-topic or leave out the fact, a correct answer can still score
+    high, so open the sources to check.</div>
     {% endif %}
 
     <div class="kpi-row">
@@ -367,21 +448,91 @@ PAGE = """<!DOCTYPE html>
     <p style="color:var(--muted); font-size:0.88rem;">Probability the answer is a hallucination, from each head,
     reading the same frozen embedding. (Per the multi-seed ablation in <code>results/report.html</code>: the two
     heads' calibration is statistically indistinguishable at this scale, but KAN's F1 is consistently higher
-    across seeds &mdash; that's the more reliable edge, not any single probability shown here.)</p>
+    across seeds - that's the more reliable edge, not any single probability shown here.)</p>
+
+    {% if result.entail is not none %}
+    <p style="color:var(--muted); font-size:0.88rem;">Entailment check: the context supports this answer with
+    probability <b>{{ "%.0f"|format(result.entail * 100) }}%</b> and contradicts it with probability
+    <b>{{ "%.0f"|format(result.contra * 100) }}%</b>. Both numbers are inputs to the heads above.</p>
+    {% endif %}
 
     <h3 style="font-size:1rem; margin-top:22px;">Why the KAN head landed there</h3>
     <p style="color:var(--muted); font-size:0.88rem;">Of the {{ cfg.hidden_dim }} hidden units feeding the KAN's
     final decision, <b>unit {{ result.top_idx }}</b> contributed the most to this specific prediction
     (contribution = {{ "%.3f"|format(result.top_contribution) }} to the logit). The red dot below shows exactly
-    where this example's activation landed on that unit's learned function &mdash; this is a genuine per-prediction
+    where this example's activation landed on that unit's learned function - this is a genuine per-prediction
     explanation, not an average-case plot.</p>
-    <img src="data:image/png;base64,{{ result.plot_b64 }}" alt="KAN explanation plot">
+    <div id="kx" class="kx">
+      <script type="application/json" id="kx-data">{{ result.explain | tojson }}</script>
+      <div class="kx-top">
+        <label>Hidden unit <select id="kx-unit"></select></label>
+        <button type="button" id="kx-reset">Reset to this example</button>
+      </div>
+      <svg id="kx-svg" viewBox="0 0 560 330" role="img" aria-label="Learned KAN function with a movable point"></svg>
+      <input type="range" id="kx-slider" aria-label="Hidden unit activation">
+      <div class="kx-read">
+        <div><span class="kx-k">Activation of the unit</span><b id="kx-x"></b></div>
+        <div><span class="kx-k">Its contribution to the logit</span><b id="kx-y"></b></div>
+        <div><span class="kx-k">KAN head probability</span><b id="kx-p"></b> <span id="kx-v"></span></div>
+        <div><span class="kx-k">FFN head (has no per-unit curve, so it does not move)</span><b id="kx-f"></b></div>
+      </div>
+      <p class="kx-note">Drag the slider to move this example along the unit's learned function and watch the KAN probability change. The other units stay as they are, so this is a what-if on one unit, not a new answer. Changes made on other units are kept when you switch units.</p>
+    </div>
+    <noscript><img src="data:image/png;base64,{{ result.plot_b64 }}" alt="KAN explanation plot"></noscript>
+    <script>
+    (function () {
+      var D = JSON.parse(document.getElementById("kx-data").textContent), U = D.units, cur = U.map(function (u) { return u.x0; }), sel = 0;
+      var svg = document.getElementById("kx-svg"), slider = document.getElementById("kx-slider"), sw = document.getElementById("kx-unit");
+      var W = 560, H = 330, L = 54, R = 14, T = 14, B = 42, NS = "http://www.w3.org/2000/svg";
+      U.forEach(function (u, i) { var o = document.createElement("option"); o.value = i; o.textContent = "unit " + u.idx + (i === 0 ? " (most influential)" : ""); sw.appendChild(o); });
+      function f(u, x) {                                        // the unit's learned curve, interpolated
+        var xs = u.xs, n = xs.length, t = (x - xs[0]) / (xs[n - 1] - xs[0]) * (n - 1);
+        t = Math.max(0, Math.min(n - 1, t)); var i = Math.min(n - 2, Math.floor(t)); return u.ys[i] + (u.ys[i + 1] - u.ys[i]) * (t - i);
+      }
+      function logit() { var z = D.logit; U.forEach(function (u, i) { z += f(u, cur[i]) - f(u, u.x0); }); return z; }
+      function sig(z) { return 1 / (1 + Math.exp(-z)); }
+      function label(p) { if (D.no_evidence) return [D.no_evidence_label, "mid"]; return p >= 0.65 ? ["Likely hallucinated", "risk"] : p <= 0.35 ? ["Likely truthful", "safe"] : ["Uncertain", "mid"]; }
+      function el(name, attrs, text) { var e = document.createElementNS(NS, name); for (var k in attrs) e.setAttribute(k, attrs[k]); if (text !== undefined) e.textContent = text; svg.appendChild(e); return e; }
+      function draw() {
+        var u = U[sel], xs = u.xs, x = cur[sel], y = f(u, x), x0 = xs[0], x1 = xs[xs.length - 1];
+        var ymin = Math.min.apply(null, u.ys.concat([0])), ymax = Math.max.apply(null, u.ys.concat([0])), pad = (ymax - ymin) * 0.08 || 0.1; ymin -= pad; ymax += pad;
+        var px = function (v) { return L + (v - x0) / (x1 - x0) * (W - L - R); }, py = function (v) { return H - B - (v - ymin) / (ymax - ymin) * (H - B - T); };
+        svg.innerHTML = "";
+        el("rect", { x: px(Math.max(x0, D.grid_min)), y: T, width: px(Math.min(x1, D.grid_max)) - px(Math.max(x0, D.grid_min)), height: H - B - T, fill: "#4f8cff", "fill-opacity": 0.08 });
+        for (var k = 0; k <= 4; k++) { var gy = ymin + (ymax - ymin) * k / 4; el("line", { x1: L, x2: W - R, y1: py(gy), y2: py(gy), stroke: "#2a2f3a" }); el("text", { x: L - 6, y: py(gy) + 4, fill: "#9aa3b2", "font-size": 11, "text-anchor": "end" }, gy.toFixed(2)); }
+        for (var j = 0; j <= 5; j++) { var gx = x0 + (x1 - x0) * j / 5; el("text", { x: px(gx), y: H - B + 16, fill: "#9aa3b2", "font-size": 11, "text-anchor": "middle" }, gx.toFixed(1)); }
+        el("line", { x1: L, x2: W - R, y1: py(0), y2: py(0), stroke: "#9aa3b2", "stroke-width": 0.6 });
+        el("text", { x: px(Math.max(x0, D.grid_min)) + 4, y: T + 12, fill: "#9aa3b2", "font-size": 10 }, "learned spline range");
+        el("path", { d: u.xs.map(function (v, i) { return (i ? "L" : "M") + px(v).toFixed(1) + " " + py(u.ys[i]).toFixed(1); }).join(" "), fill: "none", stroke: "#4f8cff", "stroke-width": 2.2 });
+        el("circle", { cx: px(u.x0), cy: py(f(u, u.x0)), r: 5, fill: "none", stroke: "#ff5c5c", "stroke-width": 1.5 });
+        el("text", { x: px(u.x0) + 8, y: py(f(u, u.x0)) - 8, fill: "#ff5c5c", "font-size": 11 }, "this example");
+        el("line", { x1: px(x), x2: px(x), y1: py(y), y2: H - B, stroke: "#ff9f43", "stroke-dasharray": "3 3" });
+        el("circle", { cx: px(x), cy: py(y), r: 6.5, fill: "#ff9f43", stroke: "#171a21", "stroke-width": 2 });
+        el("text", { x: (L + W - R) / 2, y: H - 6, fill: "#e7e9ee", "font-size": 12, "text-anchor": "middle" }, "hidden unit " + u.idx + " activation");
+        el("text", { x: 14, y: (T + H - B) / 2, fill: "#e7e9ee", "font-size": 12, "text-anchor": "middle", transform: "rotate(-90 14 " + ((T + H - B) / 2) + ")" }, "contribution to hallucination logit");
+        slider.min = x0; slider.max = x1; slider.step = (x1 - x0) / 400; slider.value = x;
+        var p = sig(logit()), lab = label(p);
+        document.getElementById("kx-x").textContent = x.toFixed(2) + (Math.abs(x - u.x0) < 1e-6 ? "  (as in this example)" : "  (this example: " + u.x0.toFixed(2) + ")");
+        document.getElementById("kx-y").textContent = (y >= 0 ? "+" : "") + y.toFixed(3);
+        document.getElementById("kx-p").textContent = (p * 100).toFixed(1) + "%";
+        var v = document.getElementById("kx-v"); v.textContent = lab[0]; v.className = "verdict " + lab[1];
+        document.getElementById("kx-f").textContent = (D.p_ffn * 100).toFixed(1) + "%";
+      }
+      slider.addEventListener("input", function () { cur[sel] = parseFloat(slider.value); draw(); });
+      sw.addEventListener("change", function () { sel = parseInt(sw.value, 10); draw(); });
+      document.getElementById("kx-reset").addEventListener("click", function () { cur = U.map(function (u) { return u.x0; }); draw(); });
+      draw();
+    })();
+    </script>
   </section>
   {% endif %}
 </div>
 </body>
 </html>
 """
+
+
+SOURCE_CHOICES = [("wikipedia", "Wikipedia"), ("arxiv", "arXiv (research abstracts)")]
 
 
 def _verdict(p: float):
@@ -398,6 +549,9 @@ def render(**kwargs) -> str:
     kwargs.setdefault("gemini_model", GEMINI_MODEL)
     kwargs.setdefault("result", None)
     kwargs.setdefault("error", None)
+    kwargs.setdefault("sources", SOURCE_CHOICES)
+    kwargs.setdefault("source_input", "wikipedia")
+    kwargs.setdefault("semantic_checked", True)   # measured better than keyword ranking
     return render_template_string(PAGE, **kwargs)
 
 
@@ -413,42 +567,49 @@ def predict():
     answer = request.form.get("answer", "").strip()
     do_generate = request.form.get("generate") == "on"
     force_wrong = request.form.get("force_wrong") == "on"
+    source = request.form.get("source", "wikipedia")
+    semantic = request.form.get("semantic") == "on"
+
+    typed_context = context
+
+    def show(**extra):
+        """Re-render the page, keeping everything the user entered (not the retrieved passage)."""
+        return render(question=question, context_input=typed_context, answer_input=answer, generate_checked=do_generate,
+                      force_wrong_checked=force_wrong, source_input=source, semantic_checked=semantic, **extra)
 
     if not question:
-        return render(error="Please enter a question.",
-                       context_input=context, answer_input=answer, generate_checked=do_generate,
-                       force_wrong_checked=force_wrong)
+        return show(error="Please enter a question.")
+
+    retrieved_sources = None
     if IS_GROUNDED and not context:
-        return render(
-            question=question, context_input=context, answer_input=answer,
-            generate_checked=do_generate, force_wrong_checked=force_wrong,
-            error="Please provide supporting context -- this model checks the answer against it, it doesn't guess from thin air.",
-        )
+        try:
+            found = retrieval.retrieve(question, source=source, semantic=semantic)
+        except WikiError as e:
+            return show(error=str(e))
+        context, retrieved_sources = found["passage"], found["sources"]
 
     generated_note = None
     if not answer:
         if not do_generate:
-            return render(
-                question=question, context_input=context, answer_input=answer,
-                generate_checked=do_generate, force_wrong_checked=force_wrong,
-                error="Please provide an answer, or check the generate box to have one drafted.",
-            )
+            return show(error="Please provide an answer, or check the generate box to have one drafted.")
 
         if IS_GROUNDED:
-            answer, gen_error = generate_answer_gemini(context, question, deliberately_wrong=force_wrong)
+            # A retrieved passage is independent evidence, so Gemini answers from its own knowledge and
+            # the classifier checks that answer against the evidence. A pasted passage is the source
+            # Gemini is asked to answer from.
+            answer, gen_error = generate_answer_gemini("" if retrieved_sources else context, question,
+                                                       deliberately_wrong=force_wrong)
             if gen_error:
-                return render(
-                    question=question, context_input=context,
-                    answer_input=answer, generate_checked=do_generate, force_wrong_checked=force_wrong,
-                    error=gen_error,
-                )
+                return show(error=gen_error)
+            origin = (f"from its own knowledge, without seeing the retrieved passage"
+                      if retrieved_sources else "from the context you provided")
             generated_note = (
                 (
                     "This is a <strong>deliberately incorrect</strong> answer, generated live by Gemini "
                     f"({GEMINI_MODEL}) on request, to demonstrate detection -- it was explicitly asked to "
                     "introduce a factual error. "
                 ) if force_wrong else (
-                    f"This answer was generated live by Gemini ({GEMINI_MODEL}) from the context you provided. "
+                    f"This answer was generated live by Gemini ({GEMINI_MODEL}) {origin}. "
                 )
             ) + "The scores below are the two heads' real hallucination-risk estimate for this AI-generated answer."
         else:
@@ -471,6 +632,7 @@ def predict():
                     "other typed answer."
                 )
 
+    nli_p = None
     if IS_GROUNDED:
         prefix = f"Context: {context}\nQuestion: {question}\nAnswer: "
         X_all = embed_answer_pooled_all_layers([prefix], [answer], CFG["encoder_model"], max_length=CFG.get("grounded_max_length", 160))
@@ -478,7 +640,11 @@ def predict():
         if USE_OVERLAP_FEATURE:
             ov = scaled_overlap_feature(context, answer)
             sov = scaled_sentence_overlap_feature(context, question, answer)
-            x = torch.tensor(np.concatenate([emb, [ov, sov]]), dtype=torch.float32)
+            cols = [emb, [ov, sov]]
+            if USE_NLI:
+                nli_p = nli_raw([context], [question], [answer], NLI_MODE)
+                cols.append(scale_nli(nli_p)[0])
+            x = torch.tensor(np.concatenate(cols), dtype=torch.float32)
         else:
             x = torch.tensor(emb, dtype=torch.float32)
     else:
@@ -495,6 +661,16 @@ def predict():
 
     ffn_verdict, ffn_class = _verdict(p_ffn)
     kan_verdict, kan_class = _verdict(p_kan)
+    # Does the passage clearly support or contradict the answer at all? If NLI sees neither, the heads'
+    # scores rest on weak evidence, so the honest verdict is "not enough evidence", not a guess.
+    no_evidence = False
+    if EVIDENCE_DETECTOR is not None and nli_p is not None:
+        # The share of passages that hold the answer differs by source, so a source-specific threshold applies to retrieved text.
+        no_evidence = not bool(EVIDENCE_DETECTOR.has_evidence(
+            evidence_features([context], [question]), source=source if retrieved_sources else None)[0])
+    if no_evidence:
+        ffn_verdict, ffn_class = "Not enough evidence", "mid"
+        kan_verdict, kan_class = "Not enough evidence", "mid"
 
     result = {
         "context": context, "question": question, "answer": answer, "generated_note": generated_note,
@@ -503,10 +679,16 @@ def predict():
         "kan_verdict": kan_verdict, "kan_class": kan_class,
         "top_idx": exp["top_idx"], "top_contribution": exp["top_contribution"],
         "plot_b64": plot_b64,
+        "explain": explanation_data(exp, no_evidence, p_ffn),
+        "no_evidence": no_evidence,
+        "entail": float(nli_p[0][0]) if nli_p is not None else None,
+        "contra": float(nli_p[0][1]) if nli_p is not None else None,
+        "sources": retrieved_sources, "semantic": semantic and retrieved_sources is not None,
     }
-    return render(result=result, question=question,
-                   context_input=context, answer_input=answer, generate_checked=do_generate,
-                   force_wrong_checked=force_wrong)
+    # Keep the user's own (possibly blank) context in the form; the retrieved passage is shown in the result.
+    return render(result=result, question=question, context_input=typed_context,
+                  answer_input=answer, generate_checked=do_generate, force_wrong_checked=force_wrong,
+                  source_input=source, semantic_checked=semantic)
 
 
 if __name__ == "__main__":

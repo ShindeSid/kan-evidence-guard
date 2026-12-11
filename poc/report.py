@@ -5,6 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from metrics import reliability_bins
+from report_latest import latest_nav, latest_results_section
 
 
 def _pct(x: float) -> str:
@@ -36,33 +37,33 @@ def _confound_section(data: dict) -> str:
     <strong>HaluEval QA's <code>right_answer</code> field is a short gold span (mean
     {wc['right_answer_mean_words']:.1f} words, e.g. "Paris", "Delhi"), while <code>hallucinated_answer</code> is a
     full generated sentence (mean {wc['hallucinated_answer_mean_words']:.1f} words, e.g. "First for Women was
-    started first.") &mdash; a raw {length_gap_ratio:.1f}&times; length gap baked into the dataset itself.</strong>
+    started first.") - a raw {length_gap_ratio:.1f}&times; length gap baked into the dataset itself.</strong>
     That gap is trivially learnable on its own, with nothing semantic involved.
   </div>
   <p><strong>How we found it:</strong> a classifier given <em>only</em> the word count of the
-  "Question: ...\\nAnswer: ..." text &mdash; no DistilBERT, no KAN, no FFN &mdash; already gets:</p>
+  "Question: ...\\nAnswer: ..." text - no DistilBERT, no KAN, no FFN - already gets:</p>
   <table>
     <tr><th></th><th>Accuracy</th><th>F1</th><th>AUROC</th></tr>
     <tr><td>Length-only baseline (raw data)</td><td>{_fmt(raw_base['accuracy'])}</td>
         <td>{_fmt(raw_base['f1'])}</td><td>{_fmt(raw_base['auroc'])}</td></tr>
   </table>
-  <p>Compare that {_fmt(raw_base['auroc'])} AUROC from word-count alone &mdash; nothing semantic, just counting
-  words &mdash; to the real FFN/KAN classifiers' ~0.98 AUROC reported earlier in this document. Roughly half of
+  <p>Compare that {_fmt(raw_base['auroc'])} AUROC from word-count alone - nothing semantic, just counting
+  words - to the real FFN/KAN classifiers' ~0.98 AUROC reported earlier in this document. Roughly half of
   the "signal above chance" (AUROC &minus; 0.5) in every number shown above this section is explained by this
   length shortcut alone, not by anything semantic the model learned.</p>
 
   <h3 style="font-size:1rem;">Controlling for it</h3>
   <p>We built a length-controlled variant of the dataset (<code>data.row_to_examples_length_controlled</code>):
   for each question, the longer of the two answers is truncated to match the shorter one's word count, for that
-  row specifically. This fully removes the shortcut &mdash; the length-only baseline on this variant drops to
+  row specifically. This fully removes the shortcut - the length-only baseline on this variant drops to
   exactly chance:</p>
   <table>
     <tr><th></th><th>Accuracy</th><th>F1</th><th>AUROC</th></tr>
     <tr><td>Length-only baseline (length-controlled)</td><td>{_fmt(lc_base['accuracy'])}</td>
         <td>{_fmt(lc_base['f1'])}</td><td>{_fmt(lc_base['auroc'])}</td></tr>
   </table>
-  <p>Retraining real FFN/KAN heads on this length-controlled data &mdash; where length carries <em>zero</em>
-  information about the label &mdash; still gets meaningfully above-chance performance:</p>
+  <p>Retraining real FFN/KAN heads on this length-controlled data - where length carries <em>zero</em>
+  information about the label - still gets meaningfully above-chance performance:</p>
   <table>
     <tr><th>Model</th><th>Accuracy</th><th>F1</th><th>AUROC</th><th>ECE</th></tr>
     <tr><td>FFN (length-controlled)</td><td>{_fmt(lc_ffn['accuracy'])}</td><td>{_fmt(lc_ffn['f1'])}</td>
@@ -74,7 +75,7 @@ def _confound_section(data: dict) -> str:
     <strong>The honest headline, in one sentence:</strong> the original ~0.98 AUROC overstates true semantic
     hallucination-detection ability; the defensible number, once the length shortcut is fully removed, is closer
     to <strong>AUROC {_fmt((lc_ffn['auroc']+lc_kan['auroc'])/2, 2)}</strong>. That's still well above chance (0.5)
-    &mdash; there is real signal in the hidden representation &mdash; just far more modest than the uncontrolled
+    - there is real signal in the hidden representation - just far more modest than the uncontrolled
     number suggested. Every other number and plot elsewhere in this report was trained on the <em>raw</em> (not
     length-controlled) data, so read them as "detection performance including a known, quantified length
     shortcut," not as pure semantic hallucination detection.
@@ -82,13 +83,13 @@ def _confound_section(data: dict) -> str:
   <div class="callout warn">
     <strong>A second finding, just as important:</strong> we tested whether training on length-controlled data
     also fixes real-world usability (e.g. for the interactive demo, where users type natural full sentences).
-    It does not &mdash; a model trained only on the very short, truncated snippets in the length-controlled set
+    It does not - a model trained only on the very short, truncated snippets in the length-controlled set
     has never seen a natural full-sentence input, and collapses to flagging almost <em>any</em> full-sentence
     answer (true or false) as hallucinated. So the length-controlled model is a valid tool for <em>measuring</em>
     true signal, but not (yet) a drop-in replacement for the demo checkpoints, which remain trained on the raw
     data and inherit the length-style sensitivity described above. Building a version that is both
     confound-free <em>and</em> robust to natural-length input (e.g. by paraphrasing short gold answers into
-    full sentences instead of truncating the long ones) is flagged as follow-up work, not attempted tonight.
+    full sentences instead of truncating the long ones) is flagged as follow-up work.
   </div>
 </section>
 """
@@ -162,7 +163,7 @@ def _width_grid_section(width_grid: list) -> str:
   <p>The honest caveat from the headline run: KAN's head has far more parameters than the FFN's (every
   edge carries a spline coefficient vector, not one scalar). Here the FFN is widened (hidden = 16 to 256)
   and KAN's grid size is varied (2 to 8) to trace out how each architecture's calibration and detection
-  performance scale with parameter count &mdash; and specifically, whether a parameter-matched FFN closes
+  performance scale with parameter count - and specifically, whether a parameter-matched FFN closes
   the calibration gap.</p>
   <div class="grid2">
     <div>
@@ -178,12 +179,12 @@ def _width_grid_section(width_grid: list) -> str:
     <strong>Verdict:</strong> the closest parameter-matched FFN to KAN's default config
     (hidden={closest_ffn['config_value']}, {closest_ffn['params']:,} params, ECE {closest_ffn['ece']:.4f})
     vs KAN's default (grid_size={default_kan['config_value']}, {default_kan['params']:,} params,
-    ECE {default_kan['ece']:.4f}) &mdash; on this single-seed sweep, KAN's calibration advantage
+    ECE {default_kan['ece']:.4f}) - on this single-seed sweep, KAN's calibration advantage
     <strong>{verdict}</strong> parameter-matching. <strong>Read this with the Multi-seed ablation
     (below), not instead of it:</strong> each point on the chart above is one seed, and the multi-seed
     check shows ECE has enough run-to-run variance at this scale that a single-seed sweep like this one
-    can't settle the question by itself &mdash; the honest takeaway is "not yet distinguishable from noise
-    with the data collected tonight," not a confirmed win either way.
+    can't settle the question by itself - the honest takeaway is "not yet distinguishable from noise
+    with the data collected so far," not a confirmed win either way.
   </div>
 </section>
 """
@@ -220,7 +221,7 @@ def _multiseed_section(multiseed_summary: dict) -> str:
   <div class="callout {'warn' if not ece_separable else ''}">
     <strong>Verdict:</strong> KAN's ECE advantage is
     <strong>{"larger than one-standard-deviation run-to-run noise" if ece_separable else "within one-standard-deviation run-to-run noise"}</strong>
-    across 5 seeds &mdash; {"a real, reproducible effect on this dataset at this scale, not a single lucky run." if ece_separable else "meaning more seeds (or a larger test set) are needed before calling the calibration gap statistically established, even though it held in the headline run."}
+    across 5 seeds - {"a real, reproducible effect on this dataset at this scale, not a single lucky run." if ece_separable else "meaning more seeds (or a larger test set) are needed before calling the calibration gap statistically established, even though it held in the headline run."}
   </div>
 </section>
 """
@@ -253,7 +254,7 @@ def _bin_table_rows(y_true, probs, n_bins=10) -> str:
     for i in range(n_bins):
         lo, hi = edges[i], edges[i + 1]
         if counts[i] == 0:
-            rows.append(f"<tr><td>{lo:.1f}–{hi:.1f}</td><td>—</td><td>—</td><td>0</td></tr>")
+            rows.append(f"<tr><td>{lo:.1f}–{hi:.1f}</td><td>-</td><td>-</td><td>0</td></tr>")
         else:
             gap = conf[i] - acc[i]
             gap_class = "over" if gap > 0.03 else ("under" if gap < -0.03 else "ok")
@@ -287,6 +288,8 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
 
     confound_data = _load_json(experiments_dir / "length_confound.json") if experiments_dir else None
     confound_section = _confound_section(confound_data) if confound_data else ""
+    latest_nav_html = latest_nav()
+    latest_section_html = latest_results_section()
     confound_nav = '<a href="#confound" style="color: var(--warn);">⚠ Length confound</a>' if confound_data else ""
 
     multiseed_data = _load_json(experiments_dir / "multiseed.json") if experiments_dir else None
@@ -304,7 +307,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
                 f"(ECE {_fmt(mf['ece'])} vs {_fmt(mk['ece'])} here) <strong>holds up</strong> across 5 seeds "
                 f"(FFN {ms_ffn_ece['mean']:.4f}±{ms_ffn_ece['std']:.4f} vs "
                 f"KAN {ms_kan_ece['mean']:.4f}±{ms_kan_ece['std']:.4f}, see "
-                f'<a href="#multiseed">Ablation 3</a>) — a reproducible calibration advantage, not a lucky run.'
+                f'<a href="#multiseed">Ablation 3</a>) - a reproducible calibration advantage, not a lucky run.'
             )
         else:
             headline_callout = (
@@ -313,19 +316,19 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
                 f"looked large (ECE {_fmt(mf['ece'])} vs {_fmt(mk['ece'])}), but the "
                 f'<a href="#multiseed">5-seed check</a> shows it is <strong>within run-to-run noise</strong> '
                 f"(FFN {ms_ffn_ece['mean']:.4f}±{ms_ffn_ece['std']:.4f} vs "
-                f"KAN {ms_kan_ece['mean']:.4f}±{ms_kan_ece['std']:.4f}) — so that specific claim doesn't "
+                f"KAN {ms_kan_ece['mean']:.4f}±{ms_kan_ece['std']:.4f}) - so that specific claim doesn't "
                 f"survive scrutiny and shouldn't be the headline. What <em>does</em> hold up across all 5 seeds: "
                 f"KAN's F1 ({ms_kan_f1['mean']:.4f}±{ms_kan_f1['std']:.4f} vs "
                 f"FFN's {ms_ffn_f1['mean']:.4f}±{ms_ffn_f1['std']:.4f}"
                 f"{', a gap larger than seed-to-seed noise' if f1_holds_under_multiseed else ''}) "
-                f"is consistently higher — <strong>that's</strong> tonight's real, reproducible finding."
+                f"is consistently higher - <strong>that's</strong> the real, reproducible finding."
             )
         multiseed_forward_note = ""  # folded into headline_callout directly now
     else:
         headline_callout = (
             f"<strong>Headline result:</strong> detection performance is essentially tied (AUROC "
             f"{_fmt(mf['auroc'],3)} vs {_fmt(mk['auroc'],3)}), but the KAN head's predicted probabilities are "
-            f"meaningfully better calibrated on this single run — ECE drops from {_fmt(mf['ece'])} to "
+            f"meaningfully better calibrated on this single run - ECE drops from {_fmt(mf['ece'])} to "
             f"{_fmt(mk['ece'])}, a {_pct(ece_improvement/100)} reduction. Take this as preliminary: it hasn't "
             f"yet been checked against multiple seeds (run <code>experiments.py</code> for that)."
         )
@@ -335,12 +338,12 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
         headline_callout = (
             '<span style="color: var(--warn);">&#9888;</span> <strong>Read '
             '<a href="#confound">the length-confound finding</a> before trusting any AUROC/F1 number in this '
-            'overview</strong> — roughly half of it is a dataset artifact, not real signal. '
+            'overview</strong> - roughly half of it is a dataset artifact, not real signal. '
         ) + headline_callout
 
     confound_caveat = (
         '<li><strong>Answer-length confound, disclosed and quantified:</strong> see '
-        '<a href="#confound">"Critical finding"</a> above &mdash; roughly half the headline numbers’ '
+        '<a href="#confound">"Critical finding"</a> above - roughly half the headline numbers’ '
         '"signal above chance" is explained by a raw ~5× length gap between right_answer and '
         'hallucinated_answer in HaluEval QA itself, not by anything semantic. Controlled for, real detection '
         'performance is closer to AUROC 0.83–0.85, not 0.98. This is the single most important caveat in '
@@ -354,11 +357,11 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     if ablations["has_ablations"]:
         caveats_items = f"""
     {confound_caveat}
-    <li><strong>Parameter count, resolved:</strong> see the "Param-matched" ablation above &mdash; the
+    <li><strong>Parameter count, resolved:</strong> see the "Param-matched" ablation above - the
     calibration gap was tested directly against a width-matched FFN, not just noted as a limitation.</li>
-    <li><strong>Run-to-run noise, resolved:</strong> see the "Multi-seed" ablation above &mdash; the gap was
+    <li><strong>Run-to-run noise, resolved:</strong> see the "Multi-seed" ablation above - the gap was
     tested against 5-seed variance, not reported from a single run.</li>
-    <li><strong>Layer depth, resolved:</strong> see the "Layer-wise" ablation above &mdash; results are shown
+    <li><strong>Layer depth, resolved:</strong> see the "Layer-wise" ablation above - results are shown
     across all 7 encoder depths, not cherry-picked from the final layer.</li>
     <li><strong>Still true:</strong> no generation, no joint LM+hallucination training loss, no LoRA
     fine-tuning of a live generative Transformer, and everything is HaluEval-only (no TruthfulQA / Natural
@@ -367,9 +370,9 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
         caveats_items = f"""
     {confound_caveat}
     <li><strong>Parameter count is not matched:</strong> the KAN head has {summary['kan_params']:,} trainable
-    parameters vs the FFN head's {summary['ffn_params']:,} &mdash; roughly {param_ratio:.1f}&times; more, because
+    parameters vs the FFN head's {summary['ffn_params']:,} - roughly {param_ratio:.1f}&times; more, because
     every edge carries a spline coefficient vector instead of one scalar. A fair reviewer's question is "would a
-    wider FFN with a comparable parameter count close the calibration gap?" &mdash; that's a natural next ablation,
+    wider FFN with a comparable parameter count close the calibration gap?" - that's a natural next ablation,
     not answered here.</li>
     <li><strong>No generation:</strong> this tests a classification head on a frozen embedding of an
     already-written answer. It does not yet test whether a KAN-modified FFN <em>inside</em> a generative
@@ -384,7 +387,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>KAN vs FFN Hallucination-Detection PoC — Results Report</title>
+<title>KAN vs FFN Hallucination-Detection PoC - Results Report</title>
 <style>
   :root {{
     --bg: #0f1115; --panel: #171a21; --panel2: #1d2129; --border: #2a2f3a;
@@ -455,7 +458,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
 
 <header>
   <h1>Explainable AI with KAN for Hallucination-Aware LLMs</h1>
-  <div class="subtitle">Half&nbsp;1 PoC report — standard FFN head vs KAN head, trained on frozen DistilBERT embeddings of HaluEval QA pairs</div>
+  <div class="subtitle">Standard FFN head vs KAN head, trained on frozen DistilBERT embeddings of HaluEval QA pairs</div>
   <nav>
     <a href="#overview">Overview</a>
     <a href="#setup">Setup &amp; data</a>
@@ -467,7 +470,8 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     <a href="#kan-functions">KAN learned functions</a>
     {ablation_nav}
     <a href="#caveats">Caveats &amp; what's next</a>
-    <a href="#followup" style="color: var(--good);">✓ Follow-up: grounded live demo</a>
+    <a href="#followup">Grounded classifier &amp; application</a>
+    {latest_nav_html}
   </nav>
 </header>
 
@@ -475,7 +479,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   <h2>Overview</h2>
   <p>This report tests one specific slice of the larger research hypothesis: <em>does replacing a standard
   Transformer-FFN-style classification head with a Kolmogorov-Arnold Network (KAN) head change how well a
-  frozen language-model representation predicts whether a generated answer is hallucinated — and does it
+  frozen language-model representation predicts whether a generated answer is hallucinated - and does it
   change how trustworthy that prediction's confidence is?</em></p>
   <p>Both heads see <strong>exactly the same input</strong> (a 768-dim mean-pooled DistilBERT embedding of the
   question+answer text), have the <strong>same depth</strong> (768&nbsp;&rarr;&nbsp;32&nbsp;&rarr;&nbsp;1), and were
@@ -507,7 +511,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   <h2>Setup &amp; data <span class="tag">METHOD</span></h2>
   <p><strong>Dataset:</strong> HaluEval QA (RUCAIBox), which provides <code>(question, right_answer,
   hallucinated_answer)</code> triples where the hallucinated answer is written to be plausible, not obviously
-  wrong &mdash; important, because a classifier trained on nonsense-vs-real answers would just learn "gibberish
+  wrong - important, because a classifier trained on nonsense-vs-real answers would just learn "gibberish
   detector," not hallucination detection.</p>
   <p>{summary['n_rows_subsampled']} QA rows were sampled and each row expanded into two labeled examples
   (one truthful, one hallucinated), then split <strong>by row</strong> before expansion so a question's two
@@ -516,7 +520,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     <tr><th>Split</th><th>Examples</th><th>Role</th></tr>
     <tr><td>Train</td><td>{summary['train_size']}</td><td>trains both heads</td></tr>
     <tr><td>Validation</td><td>{summary['val_size']}</td><td>picks the best-epoch checkpoint for each head</td></tr>
-    <tr><td>Test</td><td>{summary['test_size']}</td><td>held out — every number in this report comes from here</td></tr>
+    <tr><td>Test</td><td>{summary['test_size']}</td><td>held out - every number in this report comes from here</td></tr>
   </table>
   <p><strong>Encoding:</strong> each example is formatted as <code>"Question: ...\\nAnswer: ..."</code> and passed
   through a <em>frozen</em> <code>distilbert-base-uncased</code> (no fine-tuning), then mean-pooled over tokens
@@ -541,20 +545,20 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     <tr><td>F1</td><td>harmonic mean of precision and recall</td>
         <td>{_fmt(mf['f1'])}</td><td>{_fmt(mk['f1'])}</td><td>{winner('f1')}</td></tr>
     <tr><td>AUROC</td><td>probability a random hallucinated example ranks above a random truthful one, across
-        all thresholds &mdash; threshold-independent</td>
+        all thresholds - threshold-independent</td>
         <td>{_fmt(mf['auroc'])}</td><td>{_fmt(mk['auroc'])}</td><td>{winner('auroc')}</td></tr>
-    <tr><td>PR-AUC</td><td>like AUROC but focused on the positive (hallucinated) class &mdash; more informative
+    <tr><td>PR-AUC</td><td>like AUROC but focused on the positive (hallucinated) class - more informative
         under class imbalance (our classes are balanced 50/50, so this tracks AUROC closely)</td>
         <td>{_fmt(mf['pr_auc'])}</td><td>{_fmt(mk['pr_auc'])}</td><td>{winner('pr_auc')}</td></tr>
   </table>
   <p><strong>Reading this chart:</strong> KAN's precision is higher ({_fmt(mk['precision'],3)} vs
-  {_fmt(mf['precision'],3)}) but its recall is lower ({_fmt(mk['recall'],3)} vs {_fmt(mf['recall'],3)}) &mdash;
+  {_fmt(mf['precision'],3)}) but its recall is lower ({_fmt(mk['recall'],3)} vs {_fmt(mf['recall'],3)}) -
   KAN is more conservative about calling something a hallucination, so when it does, it's right more often, but
   it misses more real hallucinations. F1 nets these out to almost identical ({_fmt(mf['f1'])} vs {_fmt(mk['f1'])}).
   Since both heads read the exact same frozen embedding, near-identical detection performance is the expected
   result: the embedding already contains the separable signal, and both a linear+spline function and a
   linear+GELU function are expressive enough to extract it at this problem's difficulty. On this single run the
-  visible difference shows up in <a href="#calibration">calibration</a> &mdash; check the
+  visible difference shows up in <a href="#calibration">calibration</a> - check the
   <a href="#multiseed">multi-seed ablation</a> before trusting which metric actually separates the two
   architectures once seed noise is accounted for.</p>
 </section>
@@ -575,7 +579,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
       <h3 style="margin-top:0; font-size:1rem;">Brier score</h3>
       <p>Mean squared error between the predicted probability and the true 0/1 label:
       <code>mean((p &minus; y)&sup2;)</code>. It rewards both being <em>right</em> and being
-      <em>appropriately confident</em> &mdash; a confident wrong answer is penalized much more than a hedged
+      <em>appropriately confident</em> - a confident wrong answer is penalized much more than a hedged
       wrong answer.</p>
     </div>
   </div>
@@ -583,9 +587,9 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     Why this matters more than accuracy for this project specifically: a hallucination-risk score is only useful
     to a downstream user or safety system if the number itself is trustworthy. A model that's 93% accurate but
     says "97% confident" every time it's actually only right 80% of the time is more dangerous to rely on than
-    a slightly less accurate model whose stated confidence can be taken at face value. Tonight, KAN's ECE
+    a slightly less accurate model whose stated confidence can be taken at face value. On this run, KAN's ECE
     ({_fmt(mk['ece'])}) is {_pct(ece_improvement/100)} lower than FFN's ({_fmt(mf['ece'])}), and its Brier score
-    is {_pct(brier_improvement/100)} lower on this single run &mdash; see the
+    is {_pct(brier_improvement/100)} lower on this single run - see the
     <a href="#multiseed">multi-seed ablation</a> for whether this specific number is reproducible or single-run
     noise before treating it as a settled result.
   </div>
@@ -602,14 +606,14 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   below before over-reading a single dot.</p>
   <div class="grid2">
     <div>
-      <h3 style="font-size:0.95rem;">Standard FFN head — per-bin detail</h3>
+      <h3 style="font-size:0.95rem;">Standard FFN head - per-bin detail</h3>
       <table>
         <tr><th>Prob. range</th><th>Mean pred.</th><th>Observed freq.</th><th>N</th><th>Gap</th></tr>
         {ffn_bins}
       </table>
     </div>
     <div>
-      <h3 style="font-size:0.95rem;">KAN head — per-bin detail</h3>
+      <h3 style="font-size:0.95rem;">KAN head - per-bin detail</h3>
       <table>
         <tr><th>Prob. range</th><th>Mean pred.</th><th>Observed freq.</th><th>N</th><th>Gap</th></tr>
         {kan_bins}
@@ -627,7 +631,7 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   <img src="training_curves.png" alt="Training and validation BCE loss curves for both heads over epochs">
   <p>Binary cross-entropy loss per epoch, solid = train, dashed = validation, for both heads on the same axes.
   What to look for: if a validation curve turns upward while the train curve keeps falling, that head is
-  overfitting past that epoch &mdash; which is exactly why training doesn't just take the final-epoch weights: the
+  overfitting past that epoch - which is exactly why training doesn't just take the final-epoch weights: the
   run keeps whichever epoch's checkpoint had the <em>lowest validation loss</em> and restores it before evaluating
   on the test set, for both heads equally.</p>
 </section>
@@ -637,10 +641,10 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   <img src="kan_learned_functions.png" alt="Six learned KAN edge functions from the hidden layer to the hallucination logit">
   <p>This is the plot a standard FFN literally cannot produce. Inside <code>KANLinear</code>, every
   input&rarr;output connection ("edge") doesn't carry a single learned scalar weight like a normal
-  <code>nn.Linear</code> &mdash; it carries an entire learned 1-D function, built as
+  <code>nn.Linear</code> - it carries an entire learned 1-D function, built as
   <code>&phi;(x) = base_weight &middot; SiLU(x) + &sum;<sub>i</sub> spline_weight<sub>i</sub> &middot; B<sub>i</sub>(x)</code>,
   where the <code>B<sub>i</sub></code> are B-spline basis functions over a fixed grid. Because it's a real function
-  of one variable, you can just plot it and look at its shape &mdash; that's Level-1 explainability from the
+  of one variable, you can just plot it and look at its shape - that's Level-1 explainability from the
   project outline (function visualization).</p>
   <p>The six panels above are the <strong>strongest edges</strong> (by learned-parameter magnitude) feeding the
   final hidden&rarr;output layer, i.e. "which of the 32 hidden units most strongly push the hallucination logit up
@@ -648,48 +652,49 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
   <ul>
     <li><strong>Monotonic increasing</strong> shapes (curving up left-to-right) mean: the more that hidden unit
     activates, the more the model leans toward "hallucinated."</li>
-    <li><strong>Monotonic decreasing</strong> shapes mean the opposite &mdash; that unit is evidence
+    <li><strong>Monotonic decreasing</strong> shapes mean the opposite - that unit is evidence
     <em>against</em> hallucination.</li>
-    <li><strong>Non-monotonic (humped) shapes</strong> are the genuinely interesting ones &mdash; a hidden unit
+    <li><strong>Non-monotonic (humped) shapes</strong> are the genuinely interesting ones - a hidden unit
     whose relationship to hallucination risk isn't simply "more is worse," which a single scalar weight in a
     standard FFN could never represent at all (a Linear layer can only ever produce a straight line here; every
     curve you see is something a plain FFN head architecturally cannot show you).</li>
   </ul>
   <div class="callout warn">
-    <strong>Scope honesty:</strong> this is Level-1 interpretability only (what shape did the function learn).
+    <strong>Scope:</strong> this is Level-1 interpretability only (what shape did the function learn).
     It does <em>not</em> yet establish Level-2 (does this specific hidden unit's activation correlate with
     hallucination across many real examples) or Level-3 (why did this specific prediction get its specific
-    score) &mdash; those are the Half-2 / research-track interpretability experiments.
+    score) - those remain open directions for further interpretability research.
   </div>
 </section>
 
 {ablation_sections}
 
 <section id="caveats">
-  <h2>Caveats &amp; what this does/doesn't prove <span class="tag">HONESTY CHECK</span></h2>
+  <h2>Caveats &amp; what this does/doesn't prove</h2>
   <ul>
     {caveats_items}
   </ul>
-  <p>What tonight's result <em>does</em> support: the core hypothesis is <strong>testable</strong>, a KAN-based
-  head is a drop-in replacement for an FFN head at this scale, and on this first run it shows a real, visible
-  calibration advantage plus a genuine interpretability artifact a standard FFN cannot produce &mdash; enough to
+  <p>What this result <em>does</em> support: the core hypothesis is <strong>testable</strong>, a KAN-based
+  head is a drop-in replacement for an FFN head at this scale, and on this run it shows a real, visible
+  calibration advantage plus a genuine interpretability artifact a standard FFN cannot produce - enough to
   justify investing in the full research track (multi-task generation, LoRA fine-tuning, layer-wise probing,
   ablations, cross-dataset tests).</p>
 </section>
 
 <section id="followup">
-  <h2>Follow-up: the live grounded-classifier demo <span class="tag" style="color: var(--good); background: rgba(52,199,89,0.14); border-color: rgba(52,199,89,0.4);">SHIPPED</span></h2>
-  <p>Everything above this section is the original Half&nbsp;1 PoC on raw HaluEval QA pairs, and it stands as
-  reported. Separately, <code>poc/app.py</code>'s live interactive demo went through a second, deeper round of
-  work to make it a genuine fact-checker rather than a demo that only works on canned examples. The short version:</p>
+  <h2>Grounded Classifier and Interactive Application</h2>
+  <p>Beyond the controlled FFN-vs-KAN comparison above, a grounded, context-checked classifier powers the
+  interactive application (<code>poc/app.py</code>), built to generalize to natural, freely composed
+  questions and answers rather than only the specific answer pairs found in HaluEval.</p>
   <ul>
-    <li><strong>The length confound (above) wasn't the only shortcut.</strong> Four independent attempts to fix
-    it (length-matching, naive grounding, answer-span pooling, DistilGPT-2 sentence expansion) all still failed a
-    held-out sanity check on hand-built natural sentences &mdash; a strong signal the problem ran deeper than
-    surface confounds.</li>
+    <li><strong>The length confound above was not the only shortcut available to a naive classifier.</strong>
+    Several alternative fixes (length-matching, naive grounding, answer-span pooling, sentence expansion with
+    a small local language model) each closed their own specific shortcut but still failed a held-out sanity
+    check on hand-built natural sentences - evidence the underlying problem ran deeper than any single
+    surface confound.</li>
     <li><strong>Root cause: frozen DistilBERT's pooled embedding encodes topic, not truth.</strong> Measured
-    directly: a true and a false answer to the identical question had ~0.93 cosine similarity &mdash; nearly
-    indistinguishable &mdash; while two answers on unrelated topics measured ~0.66. A linear or KAN probe on top
+    directly: a true and a false answer to the identical question had ~0.93 cosine similarity - nearly
+    indistinguishable - while two answers on unrelated topics measured ~0.66. A linear or KAN probe on top
     of that embedding structurally cannot separate true from false when everything else about the sentence is
     held constant.</li>
     <li><strong>Fix: an explicit context-answer overlap feature</strong> (<code>poc/data.py</code>'s
@@ -698,20 +703,47 @@ def generate_report(results_dir: Path, summary: dict, y_test, probs_ffn, probs_k
     <code>models.py</code>'s <code>extra_dim</code>). This is the same idea behind ROUGE-based faithfulness
     metrics in real hallucination-detection research, not a dataset-specific shortcut.</li>
     <li><strong>A hand-curated, confound-free dataset</strong> (<code>poc/diverse_data.py</code>, 176 facts
-    across ~70 topics and ~25 question patterns &mdash; who/what/where/how-many/died-from/known-for/caused-by/
-    located-in/named-after/etc.) replaces relying on HaluEval's raw right/wrong answer asymmetry.</li>
-    <li><strong>Gemini</strong> (<code>gemini-3.5-flash-lite</code>) now generates the demo's live answers,
-    grounded in the user-supplied context, including an optional "deliberately incorrect" mode for demonstrating
-    detection on request &mdash; replacing the earlier ungrounded DistilGPT-2 generator.</li>
-    <li><strong>Result:</strong> sanity-check accuracy on topics never seen in training went from
-    chance (47-50%) across four earlier attempts to <strong>84-88%</strong> on the hardest test built (96 cases:
-    12 fresh topics × full-sentence and short-phrase answers), with held-out AUROC of 0.977-0.986.</li>
+    across ~70 topics and ~25 question patterns - who/what/where/how-many/died-from/known-for/caused-by/
+    located-in/named-after/etc.) replaces reliance on HaluEval's raw right/wrong answer asymmetry.</li>
+    <li><strong>Gemini</strong> (<code>gemini-3.5-flash-lite</code>) generates the interactive application's
+    live answers, grounded in the user-supplied context, including an optional "deliberately incorrect" mode
+    for demonstrating detection on request.</li>
+    <li><strong>Entailment (NLI) check:</strong> the word-overlap signal only measures shared vocabulary, so an
+    answer that reuses the passage's words but says something different can still look supported. A small
+    pretrained entailment model (<code>poc/nli.py</code>, <code>nli-deberta-v3-xsmall</code>) reads the passage
+    and the answer together and returns the probability that one supports or contradicts the other. These two
+    probabilities join the overlap signals as extra inputs (<code>poc/train_nli.py</code>).</li>
+    <li><strong>Automatic context retrieval:</strong> the user can leave the context blank and the application
+    fetches a passage itself (<code>poc/wiki.py</code>, <code>poc/arxiv_search.py</code>,
+    <code>poc/semantic.py</code>, <code>poc/retrieval.py</code>). It searches Wikipedia or arXiv with the
+    question only, never the answer, keeps the most relevant sentences, and can re-rank them by semantic
+    similarity with a small sentence encoder. The classifier, KAN and FFN, then scores the answer against that
+    passage.</li>
+    <li><strong>Training on realistic passages:</strong> the first classifier learned from 176 hand-written facts and
+    transferred poorly to live retrieval. It was retrained on 6,000 examples built from SQuAD questions
+    (<code>poc/build_realistic_data.py</code>): passages are chosen the way retrieval chooses them (sometimes without the fact),
+    Gemini writes correct and wrong answers, and each example is labelled supported, contradicted or unverifiable by what the
+    passage actually states. Articles are split between training and test. On held-out articles the KAN reaches 92.1% accuracy
+    (AUROC 0.966) and the FFN 91.6% (0.966), against 84.9% for the no-training NLI rule.</li>
+    <li><strong>Not enough evidence:</strong> a small detector (<code>poc/evidence.py</code>) decides from the passage and the
+    question alone whether the passage addresses the question. If not, the application says so instead of guessing. Its threshold is
+    set so the share flagged matches the live-retrieval rate, which raised three-way accuracy on held-out articles from 0.75 to 0.79.</li>
+    <li><strong>Live benchmark:</strong> 542 questions from articles never used in training, with passages fetched live from Wikipedia
+    (<code>poc/build_live_eval.py</code>, <code>poc/eval_live.py</code>). The passage states the answer for only about 20% of these detailed
+    questions. On the 424 cases where it does, the KAN reaches AUROC 0.964 and the FFN 0.961, against 0.925 for the NLI rule and
+    0.909 for the previous classifier; on the 260 cases from questions added after every model and threshold was fixed the figures are 0.952,
+    0.948, 0.913 and 0.918. The arXiv benchmark (308 questions, 14 fields) gives 0.967 for the KAN and 0.970 for the FFN.</li>
+    <li><strong>KAN proof of concept:</strong> a full KAN and a full FFN are statistically equivalent in accuracy (20 paired splits).
+    The KAN's measured strengths are a 37-parameter version on four named features that stays within 0.009 AUROC of the full FFN,
+    beats an MLP on the same inputs, learns from very few examples, and produces exact, readable explanations. The complete,
+    statistically checked write-up is in <code>results/kan_poc_report.html</code>.</li>
   </ul>
   <p>Run <code>python app.py</code> and open <code>http://127.0.0.1:5000</code> to try it live. See
-  <code>poc/train_diverse.py</code> for the full training/validation script and
-  <code>poc/tests/test_overlap.py</code>, <code>test_models_extra_dim.py</code>, <code>test_diverse_data.py</code>,
-  and <code>test_train_diverse.py</code> for the automated coverage added alongside this work.</p>
+  <code>poc/train_realistic.py</code> for the training script and the tests in <code>poc/tests/</code> (172 in total) for the automated coverage
+  of this component.</p>
 </section>
+
+{latest_section_html}
 
 <footer>
   Generated automatically by <code>poc/run_poc.py</code> from <code>results/summary.json</code>.
