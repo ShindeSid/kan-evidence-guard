@@ -8,7 +8,11 @@ prediction's confidence is?**
 Both heads read the exact same frozen DistilBERT embedding of a `(question, answer)` pair and have the same
 depth; the only difference is that the FFN head applies a fixed activation to a learned linear map, while the
 KAN head learns an entire function per input-output edge (B-spline based). See `poc/kan.py` for the from-scratch
-KAN layer implementation and `results/report.html` for the full write-up with every number and plot explained.
+KAN layer implementation. Running `python run_poc.py` builds `results/report.html`, a full write-up with every number and plot explained.
+
+> **Generated files are not in this repository.** `data/`, `results/`, `checkpoints/` and `experiments/` are created by the scripts below
+> (and are git-ignored), so paths such as `results/report.html` or `results/kan_poc/*.json` appear only after you run the matching script.
+> The research paper, slides and reference PDFs are kept outside this repository.
 
 ## Project structure
 
@@ -60,7 +64,7 @@ poc/
   readable_kan.py           # KAN proof of concept 1: a four-feature KAN as a readable equation
   kan_poc_experiments.py    # KAN proof of concept 2: paired comparison, data efficiency, robustness, faithfulness, stability
   llm_probe.py              # KAN proof of concept 3: KAN/FFN/logistic probes on a small language model's hidden states
-  kan_poc_report.py         # builds results/kan_poc_report.html; every verdict is computed from the measured results
+  kan_poc_report.py         # builds results/kan_poc_report.html (generated locally); every verdict is computed from the measured results
   intrinsic_probe.py        # GPU: a language model answers questions closed-book; do ITS OWN hidden states predict ITS OWN mistakes?
   joint_kan_lm.py           # GPU: a KAN adapter inside Qwen2.5-0.5B, trained jointly to answer and to predict its own mistakes
   app.py                    # interactive local demo (Flask) -- grounded fact-checking against
@@ -183,7 +187,7 @@ Wikipedia-style text only, reach AUROC 0.970 (FFN) and 0.967 (KAN) against 0.860
 abstracts. Because the share of passages holding the answer differs by source (57% on arXiv, about 20% on Wikipedia), the evidence threshold is set per source;
 using the Wikipedia threshold on arXiv lowers three-way accuracy from 0.79 to 0.73.
 
-**KAN proof of concept** (what a KAN head does and does not add; all numbers and verdicts are in `results/kan_poc_report.html`):
+**KAN proof of concept** (what a KAN head does and does not add; all numbers and verdicts are in `results/kan_poc_report.html`, which `python kan_poc_report.py` generates):
 ```bash
 cd poc
 python readable_kan.py                                   # four-feature KAN: learned curves, pruning, formulas
@@ -263,7 +267,7 @@ real, measured limitation of frozen-embedding similarity -- true and false answe
 cosine-similarity ~0.93, i.e. nearly indistinguishable), sentence-level retrieval to resist multi-fact
 context confusion, a pretrained entailment (NLI) check, short-phrase answer generalization, an external
 evaluation on HaluEval's own passages, and live Gemini-generated answers in the demo. See
-`results/report.html`'s "Follow-up" section for the full write-up.
+the "Follow-up" section of the generated `results/report.html` (run `python run_poc.py`) for the full write-up.
 
 **Further tests (limits of the results)**
 
@@ -283,9 +287,5 @@ about the same as a spline GAM, so the gain comes from the additive smooth struc
 
 ## Research paper
 
-`paper/` holds the IEEE-style research paper on this project: `KAN_Hallucination_Detection_Paper.pdf` (6 pages, IEEE conference format) and an editable `KAN_Hallucination_Detection_Paper.docx`. Every number, table and figure is generated from `results/kan_poc/*.json`. The earlier, longer 13-page version is kept in `paper/long_version/`.
-
-    python paper/make_figures.py     # figures and equation images
-    python paper/build_paper.py      # HTML, PDF (needs Microsoft Edge) and DOCX (needs python-docx)
-
-The text is in `paper/paper_body.txt`, the tables and the reference list are in `paper/paper_data.py`.
+The IEEE-style paper on this project, the slides and the reference PDFs are not part of this repository. Every number in the paper
+comes from the `results/kan_poc/*.json` files, which the scripts in `poc/` regenerate (see the commands above).
